@@ -9,6 +9,12 @@ self.addEventListener('fetch',e=>{
   e.respondWith(fetch(r).then(res=>{const cp=res.clone();caches.open(C).then(c=>c.put(r,cp));return res;})
     .catch(()=>caches.match(r).then(m=>m||caches.match('index.html'))));
 });
+// Aviso real en 2do plano: lo manda el servidor (Supabase) aunque la app esté cerrada.
+self.addEventListener('push',e=>{
+  let data={title:'Mis Autos',body:''};
+  try{data={...data,...e.data.json()};}catch(err){}
+  e.waitUntil(self.registration.showNotification(data.title,{body:data.body,icon:'icon.svg',tag:'misautos-push'}));
+});
 self.addEventListener('notificationclick',e=>{
   e.notification.close();
   e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>cs.length?cs[0].focus():clients.openWindow('./')));
