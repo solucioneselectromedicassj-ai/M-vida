@@ -94,6 +94,14 @@ const SK='misautos_v1';
 const SUPA_URL='https://drfyicdwwltzzahqixlz.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRyZnlpY2R3d2x0enphaHFpeGx6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkzMjgzMDEsImV4cCI6MjA5NDkwNDMwMX0.Ar9pc4OAI09mb4Mu96wlSyimNNuLS54NZ-eqsh80pOU';
 const sb=(typeof supabase!=='undefined')?supabase.createClient(SUPA_URL,SUPA_KEY):null;
+const VAPID_PUBLIC_KEY='BLwZjLnrnt8mGT8DZC1LH2OHjFNnmusSHIdD3xE2Iwjzn6VouAu9224JmWBWJpXSsMaD08G7ZNSMMr11bdrrEo8';
+function urlBase64ToUint8Array(base64String){
+  const padding='='.repeat((4-base64String.length%4)%4);
+  const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');
+  const raw=atob(base64);const out=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+  return out;
+}
 let D={autos:[],ajustes:{aviso:30},ultNotif:'',licencias:[]};
 let V={auto:null,tab:'venc'};
 let storageOK=true,nubeOK=false,cargando=true;
@@ -651,10 +659,10 @@ function fAjustes(){
   modal('⚙️ Ajustes y backup','ajustes',
     inp('aviso','Avisar con cuántos días de anticipación',D.ajustes.aviso,'type="number" min="1" max="120" required')+okBtn('Guardar ajustes')+
     '<div class="stitle" style="margin-top:18px">Notificaciones</div>'+
-    (perm==='granted'?'<div class="meta">✅ Activadas. Te llega un aviso el día que abrís la app si algo vence en 7 días o menos, o si aparecen códigos nuevos.</div>':
-     perm==='no'?'<div class="meta">Este navegador no soporta notificaciones.</div>':
+    (perm==='granted'?'<div class="meta">✅ Activadas. Una vez al mes la nube te avisa al celular (aunque la app esté cerrada) qué está vencido y qué se está por vencer, para que estés atento.</div>':
+     perm==='no'||!('PushManager' in window)?'<div class="meta">Este navegador no soporta notificaciones en 2do plano.</div>':
      '<button class="btn bs full" type="button" data-act="notif">🔔 Activar notificaciones</button>')+
-    '<div class="note">Para avisos 100% seguros aunque no abras la app, usá <b>📅 Al calendario</b> en cada vencimiento: queda en tu calendario con recordatorios propios, 7 y 1 día antes.</div>'+
+    '<div class="note">Como respaldo, usá también <b>📅 Al calendario</b> en cada vencimiento: queda en tu calendario con recordatorios propios, 7 y 1 día antes.</div>'+
     '<div class="stitle" style="margin-top:18px">Backup</div>'+
     '<div class="meta">Los datos se guardan en la nube (Supabase) y se ven igual desde cualquier celular que use esta app, fotos y PDF incluidos. Igual conviene exportar un backup de vez en cuando por las dudas.</div>'+
     '<button class="btn bs full" type="button" data-act="exportar">📤 Exportar backup</button>'+
@@ -777,6 +785,18 @@ function copiar(txt){
 }
 
 /* ───────── Notificaciones ───────── */
+// Suscribe este celular a los avisos que manda el servidor (Supabase) aunque la app esté cerrada.
+async function pushSuscribir(){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!sb)return false;
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(VAPID_PUBLIC_KEY)});
+    const j=sub.toJSON();
+    await sb.from('misautos_push_subs').upsert({id:j.endpoint,endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth});
+    return true;
+  }catch(e){console.warn('push',e);return false;}
+}
 async function notificar(){
   try{
     if(!('Notification' in window)||Notification.permission!=='granted'||!('serviceWorker' in navigator))return;
@@ -824,7 +844,11 @@ document.addEventListener('click',e=>{
     case 'auto-del':{const a=autoById(id);if(confirm('¿Eliminar '+a.nombre+' con todo su historial?')){D.autos=D.autos.filter(x=>x.id!==id);V.auto=null;save();cerrar();render();}break;}
     case 'esc-del':if(confirm('¿Eliminar este escaneo?')){const a=autoById(id);a.escaneos=a.escaneos.filter(x=>x.id!==el.dataset.sid);save();render();}break;
     case 'trab-del':if(confirm('¿Eliminar este trabajo?')){const a=autoById(id);a.trabajos=a.trabajos.filter(x=>x.id!==el.dataset.tid);save();render();}break;
-    case 'notif':Notification.requestPermission().then(p=>{toast(p==='granted'?'🔔 Notificaciones activadas':'No se activaron');if(p==='granted'){D.ultNotif='';notificar();}fAjustes();});break;
+    case 'notif':Notification.requestPermission().then(async p=>{
+      if(p==='granted'){await pushSuscribir();toast('🔔 Notificaciones activadas');}
+      else toast('No se activaron');
+      fAjustes();
+    });break;
     case 'copiar-prompt':copiar(PROMPT_GEMINI);break;
     case 'exportar':descargar(new Blob([JSON.stringify(D,null,2)],{type:'application/json'}),'MisAutos_backup_'+hoy()+'.json');toast('Backup exportado');break;
     case 'importar':$('#fimp').click();break;
@@ -850,6 +874,7 @@ document.addEventListener('change',e=>{
 
 /* ───────── Inicio ───────── */
 load();render();
+if('Notification' in window&&Notification.permission==='granted')pushSuscribir();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').then(notificar).catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();notificar();}});
